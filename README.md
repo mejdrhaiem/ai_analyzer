@@ -5,4 +5,4 @@ A Python tool to analyze sales data from Excel, generate insights, detect anomal
 pip install -r requirements.txt
 
 ## Usage
-streamlit run app.py
+streamlit run main.py

@@ -4,8 +4,8 @@ import numpy as np
 from prophet import Prophet
 import streamlit as st
 import matplotlib.pyplot as plt
-import io  # <--- NEW IMPORT
-import base64  # <--- NEW IMPORT
+import io
+import base64
 
 
 @st.cache_data(show_spinner=False)
@@ -17,9 +17,8 @@ def predict_top5_products_next30days(df):
     daily_sales = df.groupby(['Date', 'Product'])['Quantity'].sum().reset_index()
     forecasts = []
 
-    # Limit to top 50 products for speed
-    # NEW LINE (Faster & Stable):
-    top_products = df.groupby('Product')['Quantity'].sum().nlargest(20).index
+    # Limit to top 30 products for speed
+    top_products = df.groupby('Product')['Quantity'].sum().nlargest(30).index
 
     for product in top_products:
         product_data = daily_sales[daily_sales['Product'] == product].copy()
@@ -48,20 +47,17 @@ def predict_top5_products_next30days(df):
                 male_pct = (male_count / total) * 100
 
             top_age = "Unknown"
-            top_age_pct = 0
             if total > 0 and 'Age_Group' in demo.columns:
                 age_counts = demo['Age_Group'].value_counts()
                 if not age_counts.empty:
                     top_age = age_counts.index[0]
-                    top_age_pct = (age_counts.iloc[0] / total * 100)
 
             forecasts.append({
                 'Product': product,
                 'Predicted_Units_Next30Days': int(predicted_units),
                 'Male_%': round(male_pct, 1),
                 'Female_%': round(100 - male_pct, 1),
-                'Top_Age_Group': top_age,
-                'Top_Age_%': round(top_age_pct, 1)
+                'Top_Age_Group': top_age
             })
         except Exception:
             continue
@@ -71,25 +67,21 @@ def predict_top5_products_next30days(df):
 
     result_df = pd.DataFrame(forecasts).sort_values('Predicted_Units_Next30Days', ascending=False).head(5)
 
-    # --- THE FIX STARTS HERE ---
-    # Create figure but DO NOT use st.pyplot() yet
+    # Generate Chart
     fig, ax = plt.subplots(figsize=(10, 6))
     result_df.set_index('Product')['Predicted_Units_Next30Days'].plot(
         kind='barh', color='#00C28E', ax=ax, title='Top 5 Predicted Products (Next 30 Days)'
     )
     plt.tight_layout()
 
-    # Save to memory buffer
     buf = io.BytesIO()
     fig.savefig(buf, format="png", transparent=True)
     buf.seek(0)
 
-    # Convert to base64 string
     b64_string = base64.b64encode(buf.read()).decode()
     chart_path = f"data:image/png;base64,{b64_string}"
 
-    plt.close(fig)  # Close to free memory
-    # --- THE FIX ENDS HERE ---
+    plt.close(fig)
 
     return result_df, chart_path
 
@@ -98,14 +90,25 @@ def predict_top5_products_next30days(df):
 def recommend_prices(df, top5_df):
     if top5_df.empty: return pd.DataFrame()
     recommendations = []
+
     for product in top5_df['Product']:
         product_data = df[df['Product'] == product]
         if product_data.empty: continue
+
         current_avg = product_data['Price'].mean()
+        # Suggest 15% increase
         recommended = current_avg * 1.15
+
+        # Calculate increase percentage
+        if current_avg > 0:
+            increase_pct = ((recommended - current_avg) / current_avg) * 100
+        else:
+            increase_pct = 0.0
+
         recommendations.append({
             'Product': product,
             'Current_Avg_Price': round(current_avg, 2),
             'Recommended_Price': round(recommended, 2),
+            'Increase_%': round(increase_pct, 1)  # <--- THIS WAS MISSING
         })
     return pd.DataFrame(recommendations)

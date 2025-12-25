@@ -39,6 +39,61 @@ def generate_demo_data(days=90):
 
 
 @st.cache_data(ttl=3600)
+def load_fb_ads_from_csv(uploaded_file):
+    """
+    Loads Facebook Ads data from a CSV export.
+    """
+    try:
+        df = pd.read_csv(uploaded_file)
+
+        # Normalize columns (Flexible Mapping)
+        col_map = {
+            'Reporting Starts': 'Date', 'Day': 'Date', 'Start Date': 'Date',
+            'Ad Name': 'Product', 'Ad name': 'Product',
+            'Campaign Name': 'Category', 'Campaign name': 'Category',
+            'Amount Spent (USD)': 'Revenue', 'Amount Spent': 'Revenue', 'Spend': 'Revenue', 'Cost': 'Revenue',
+            'Link Clicks': 'Quantity', 'Clicks': 'Quantity', 'Results': 'Quantity', 'Inline Link Clicks': 'Quantity'
+        }
+        df = df.rename(columns=col_map)
+
+        # Ensure required columns exist
+        required = ['Date', 'Product', 'Category', 'Revenue', 'Quantity']
+        for col in required:
+            if col not in df.columns:
+                if col == 'Date':
+                    df['Date'] = datetime.now()
+                elif col == 'Category':
+                    df['Category'] = 'General'
+                elif col == 'Quantity':
+                    df['Quantity'] = 1
+                elif col == 'Revenue':
+                    df['Revenue'] = 0
+
+        # Data Cleaning
+        df['Date'] = pd.to_datetime(df['Date'], errors='coerce').fillna(datetime.now())
+        df['Product'] = df['Product'].fillna('Unknown').astype(str)
+        df['Category'] = df['Category'].fillna('General').astype(str)
+        df['Revenue'] = pd.to_numeric(df['Revenue'], errors='coerce').fillna(0)
+        df['Quantity'] = pd.to_numeric(df['Quantity'], errors='coerce').fillna(0)
+
+        # Calculated Price (Cost per Result)
+        df['Price'] = df['Revenue'] / df['Quantity'].replace(0, 1)
+
+        # Select & Copy
+        df = df[['Date', 'Product', 'Category', 'Quantity', 'Price', 'Revenue']].copy()
+
+        # Dummy Demographics (Not available in standard export)
+        df['Customer_Gender'] = 'Unknown'
+        df['Age_Group'] = 'Unknown'
+
+        return df
+
+    except Exception as e:
+        st.error(f"Error parsing CSV: {e}")
+        return pd.DataFrame()
+
+
+@st.cache_data(ttl=3600)
 def load_fb_ads_data(access_token, ad_account_id, days_back=90):
     """
     Tries to load real Facebook data.

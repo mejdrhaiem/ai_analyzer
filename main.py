@@ -20,8 +20,8 @@ from src.eda import (
 )
 from src.insights_ai import generate_ai_insights
 from src.predictor import predict_top5_products_next30days, recommend_prices
-from src.facebook_integraation import generate_ad_suggestions
-from src.pack_generator import suggest_packs  # <--- NEW FEATURE IMPORT
+from src.facebook_integration import generate_ad_suggestions
+from src.pack_generator import suggest_packs
 
 # ── 1. PAGE CONFIGURATION (Must be first) ──────────────────────────
 st.set_page_config(
@@ -96,13 +96,31 @@ st.markdown("<h4 style='text-align: center;'>Intelligent Dashboard for Tunisian 
 st.sidebar.header("📂 Data Source")
 data_source = st.sidebar.radio(
     "Choose Source:",
-    options=["Upload Excel/CSV", "Connect Facebook Ads"],
+    options=["Upload Excel/CSV", "Connect Facebook Ads (API)", "Upload Facebook Ads (CSV)"],
     key="source"
 )
 
 df = None
 eda_insights = {}
 temp_path = "temp_uploaded_file"
+CREDENTIALS_FILE = "fb_secrets.json"
+
+# Initialize variables to avoid errors later if not used
+fb_token = None
+fb_id = None
+
+def load_credentials():
+    if os.path.exists(CREDENTIALS_FILE):
+        try:
+            with open(CREDENTIALS_FILE, "r") as f:
+                return json.load(f)
+        except:
+            return {}
+    return {}
+
+def save_credentials(token, account_id):
+    with open(CREDENTIALS_FILE, "w") as f:
+        json.dump({"token": token, "account_id": account_id}, f)
 
 # A) FILE UPLOAD
 if data_source == "Upload Excel/CSV":
@@ -119,18 +137,55 @@ if data_source == "Upload Excel/CSV":
         except Exception as e:
             st.error(f"Error loading file: {e}")
 
-# B) FACEBOOK ADS (With Demo Mode)
-else:
+# B) FACEBOOK ADS (API Connection)
+elif data_source == "Connect Facebook Ads (API)":
+    st.sidebar.markdown("### 🔑 Facebook Credentials")
+
+    saved_creds = load_credentials()
+    
+    # Defaults
+    default_token = saved_creds.get("token", "")
+    default_id = saved_creds.get("account_id", "")
+    
+    if not default_token:
+         default_token = "EAAW0p78DSooBQLZCYmKAxIy6A1jFQ7rWOqcMeylLSj4qgp6pgmdepyD4LjKh4wNCiL4oVCl4qXRKo2h54KL5cn9ON5WZBGneR1sv7ZC4ZARob4TW1sXXPqQRM1ez9dzi5w0z5Mi9mzrvDOLcQIZB43QSx0nxFmoz9REXiZBqHuEby4V3O6e8tBvDW3w9dlxx5tFH9ZCyNNO"
+
     st.sidebar.info("If your account is suspended, type ANY random text below to activate Demo Mode.")
-    fb_token = st.sidebar.text_input("Access Token", type="password")
-    fb_id = st.sidebar.text_input("Ad Account ID (act_...)")
+
+    # Input fields
+    fb_token = st.sidebar.text_input("Access Token", value=default_token, type="password")
+    fb_id = st.sidebar.text_input("Ad Account ID (act_...)", value=default_id)
+    
+    remember_me = st.sidebar.checkbox("Remember Me", value=True if saved_creds else False)
 
     if st.sidebar.button("Connect to Facebook"):
-        with st.spinner("Connecting..."):
+        if remember_me:
+            save_credentials(fb_token, fb_id)
+            
+        with st.spinner("Connecting to Marketing API..."):
+            # If user entered "demo" or random text, the loader should handle it as demo data
             df = load_fb_ads_data(fb_token, fb_id, days_back=90)
             if not df.empty:
                 eda_insights = perform_eda(df)
-                st.success("Data Loaded Successfully!")
+                st.success("✅ Facebook Ads Data Loaded!")
+            else:
+                st.error("No data found or connection failed. Check your Token.")
+
+# C) FACEBOOK ADS (CSV Upload)
+elif data_source == "Upload Facebook Ads (CSV)":
+    st.sidebar.markdown("### 📤 Upload Exported Report")
+    st.sidebar.info("Export your report from Facebook Ads Manager (CSV) with columns: Date, Ad Name, Campaign Name, Spend, Link Clicks.")
+    
+    fb_file = st.sidebar.file_uploader("Upload CSV Export", type=['csv'])
+    
+    if fb_file:
+        with st.spinner("Parsing Facebook Report..."):
+            df = load_fb_ads_from_csv(fb_file)
+            if not df.empty:
+                eda_insights = perform_eda(df)
+                st.sidebar.success("✅ Facebook Data Loaded from CSV!")
+            else:
+                st.error("Could not parse file. Check format.")
 
 # ── 5. MAIN DASHBOARD ──────────────────────────────────────────────
 if df is not None and not df.empty:
@@ -179,7 +234,6 @@ if df is not None and not df.empty:
         top5_df, chart_path = predict_top5_products_next30days(df)
 
     if top5_df is not None and not top5_df.empty:
-        # HERE IS THE CHANGE: [2, 1] gives table double space
         col_pred_table, col_pred_chart = st.columns([2, 1])
 
         with col_pred_table:
@@ -198,7 +252,7 @@ if df is not None and not df.empty:
             if chart_path:
                 st.image(chart_path, use_column_width=True)
 
-        # --- ROW 5: PACK SUGGESTIONS (New Feature) ---
+        # --- ROW 5: PACK SUGGESTIONS ---
         st.markdown("---")
         st.subheader("📦 Smart Pack Suggestions (Bought Together)")
 
@@ -224,12 +278,45 @@ if df is not None and not df.empty:
         # --- ROW 6: Actionable Ads ---
         st.markdown("---")
         st.subheader("📢 Facebook Ad Targeting Generator")
-        st.info("Copy this JSON code directly into Facebook Ads Manager")
 
-        ad_df = generate_ad_suggestions(top5_df, "dummy_token", "dummy_id")
+        # Check if we have credentials (either from manual entry or hardcoded variables)
+        current_token = fb_token if fb_token else "dummy_token"
+        current_id = fb_id if fb_id else "dummy_id"
+
+        ad_df = generate_ad_suggestions(top5_df, current_token, current_id)
 
         if not ad_df.empty:
-            st.json(ad_df.to_dict(orient='records'))
+            st.success("✅ Optimized Audiences Generated!")
+
+            # Link to Ads Manager
+            clean_act_id = str(current_id).replace("act_", "")
+            ads_manager_url = f"https://adsmanager.facebook.com/adsmanager/manage/campaigns?act={clean_act_id}"
+            st.markdown(f"👉 [**Open Facebook Ads Manager**]({ads_manager_url})")
+
+            for i, row in ad_df.iterrows():
+                with st.expander(f"📢 Ad Set for: {row['Product']}", expanded=True):
+                    t = row['Suggested_Targeting']
+
+                    # Parse targeting for display
+                    gender_map = {1: 'Male', 2: 'Female'}
+                    genders = [gender_map.get(g, 'All') for g in t.get('genders', [])]
+                    age_min = t.get('age_min', 18)
+                    age_max = t.get('age_max', 65)
+                    locations = ", ".join([r.get('key', '') for r in t.get('regions', [])])
+
+                    col1, col2 = st.columns(2)
+                    with col1:
+                        st.markdown("**Targeting Details:**")
+                        st.write(f"• **Gender:** {', '.join(map(str, genders)) if genders else 'All'}")
+                        st.write(f"• **Age:** {age_min} - {age_max}")
+                        st.write(f"• **Location:** {locations}")
+
+                    with col2:
+                        st.markdown("**JSON Payload:**")
+                        st.code(str(t), language='json')
+        else:
+            st.warning("Could not generate audience data. Ensure Facebook Ads are connected.")
+
     else:
         st.warning("Not enough history to generate predictions (need at least 7 days of data).")
 
